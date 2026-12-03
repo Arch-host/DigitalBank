@@ -13,6 +13,10 @@ exports.transfer = async (customer, { to, amount, narration }) => {
   const toAcct = String(to ?? "").trim();
   if (!/^\d{10}$/.test(toAcct)) throw new AppError("Recipient account must be 10 digits", 400);
   if (toAcct === customer.accountNumber) throw new AppError("You cannot send money to yourself", 400);
+  
+  const ourBankCode = process.env.BANK_CODE;
+  if (!ourBankCode) throw new AppError("Server misconfigured: BANK_CODE missing", 500);
+  const transferType = toAcct.startsWith(ourBankCode) ? "intra" : "inter";
 
   // 2. Block an identical transfer that is still pending (double-click protection)
   const dup = await Transaction.exists({
@@ -33,6 +37,7 @@ exports.transfer = async (customer, { to, amount, narration }) => {
     recipientName,
     amount: amt,
     narration,
+    transferType,
   });
 
   // 5. Call the bank
@@ -78,8 +83,10 @@ exports.history = async (customer, { page, limit }) => {
 exports.getOne = async (customer, reference) => {
   const acct = customer.accountNumber;
   const txn = await Transaction.findOne({
-    reference,
-    $or: [{ fromAccount: acct }, { toAccount: acct }], // can't open someone else's
+    $and: [
+      { $or: [{ reference }, { nibssTransactionId: reference }] },
+      { $or: [{ fromAccount: acct }, { toAccount: acct }] }, // still can't open someone else's
+    ],
   });
   if (!txn) throw new AppError("Transaction not found", 404);
 

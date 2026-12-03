@@ -12,6 +12,7 @@ const transactionSchema = new mongoose.Schema(
     narration: { type: String, trim: true, maxlength: 100 },
     status: { type: String, enum: ["pending", "success", "failed"], default: "pending" },
     failureReason: String,
+    transferType: { type: String, enum: ["intra", "inter"] },
   },
   { timestamps: true }
 );

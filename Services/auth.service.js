@@ -35,6 +35,9 @@ async function register(input) {
   // 1. Build and validate locally FIRST, before touching the bank
   const customer = new Customer({ firstName, lastName, email, phone, password, dateOfBirth, bvn, nin });
   await customer.validate();
+  if (customer.bvn && customer.nin) {
+    throw new AppError("Provide either a BVN or an NIN, not both", 400);
+  }
 
   // 2. Duplicate check
   const conditions = [{ email: customer.email }, { phone: customer.phone }];
@@ -43,11 +46,31 @@ async function register(input) {
   if (await Customer.exists({ $or: conditions })) {
     throw new AppError("A customer with these details already exists", 409);
   }
+  
+  // Creates the identity at the bank (if needed), then verifies it
+ async function onboardIdentity(customer, kycType, kycID) {
+   const dob = dateOnly(customer.dateOfBirth);
+   try {
+     if (kycType === "bvn") {
+       await nibss.insertBvn({
+         bvn: kycID, firstName: customer.firstName, lastName: customer.lastName,
+         dob, phone: customer.phone,
+       });
+     } else {
+       await nibss.insertNin({
+         nin: kycID, firstName: customer.firstName, lastName: customer.lastName, dob,
+       });
+     }
+   } catch (err) {
+     if (err.statusCode !== 409) throw err; // 409 = already exists, so verify ownership below
+   }
+   await verifyIdentity(customer, kycType, kycID);
+ }
 
   // 3. Verify identity with the bank
   const kycType = customer.bvn ? "bvn" : "nin";
   const kycID = customer.bvn || customer.nin;
-  await verifyIdentity(customer, kycType, kycID);
+  await onboardIdentity(customer, kycType, kycID);
 
   // 4. Open the bank account
   const res = await nibss.createAccount({
